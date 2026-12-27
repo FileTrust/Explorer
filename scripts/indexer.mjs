@@ -12,6 +12,7 @@ import {
 import { createInternalTracer } from './trace_internal.mjs';
 import { artifactEvents } from './contract_events.mjs';
 import { recoveryEventSources } from './recovery_event_sources.mjs';
+import { dependencyEventSources } from './dependency_event_sources.mjs';
 import { closeDb } from '../src/lib/db/postgres.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -350,8 +351,10 @@ function stringify(value) {
   }, 2);
 }
 
-for(const [name,events] of Object.entries(recoveryEventSources)) {
-  eventSources[name]=[...(eventSources[name]??[]),...events];
+for (const catalog of [recoveryEventSources, dependencyEventSources]) {
+  for (const [name, events] of Object.entries(catalog)) {
+    eventSources[name] = [...new Set([...(eventSources[name] ?? []), ...events])];
+  }
 }
 
 function asAddress(value) {
