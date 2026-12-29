@@ -1,4 +1,7 @@
 export const StorageReceiptDisputeABI = [
+  { type: 'function', name: 'suspendedUntil', stateMutability: 'view',
+    inputs: [{ name: 'vk', type: 'address' }],
+    outputs: [{ name: '', type: 'uint64' }] },
   { type: 'event', name: 'DisputeSubmitted', anonymous: false, inputs: [
     { indexed: true, name: 'disputeId', type: 'bytes32' },
     { indexed: true, name: 'vk', type: 'address' },

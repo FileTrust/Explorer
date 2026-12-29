@@ -18,6 +18,8 @@
 /// from: a struct viem returns unnamed still answers by index, and losing a field
 /// to a naming difference shows up as a zero rather than an error.
 
+import { vkParticipation } from '../src/lib/vkParticipation.mjs';
+
 const num = (v, d = 0) => Number(v ?? d);
 const big = (v) => BigInt(v ?? 0n);
 
@@ -63,6 +65,8 @@ export const ENTITY_SPECS = [
     list: { contract: 'VaultKeeperRegistry', fn: 'getAllVaultKeepers' },
     reads: [
       { as: 'p', contract: 'VaultKeeperRegistry', fn: 'getVaultKeeper' },
+      { as: 'eligibility', contract: 'VaultKeeperRegistry', fn: 'isEligibleVaultKeeper' },
+      { as: 'judgedUntil', contract: 'StorageReceiptDispute', fn: 'suspendedUntil' },
       { as: 'registryRep', contract: 'VaultKeeperRegistry', fn: 'getVKReputation' },
       { as: 'stats', contract: 'ReputationManager', fn: 'getVKStats' },
       { as: 'capacity', contract: 'VaultKeeperRegistry', fn: 'getVaultKeeperCapacity' },
@@ -86,7 +90,7 @@ export const ENTITY_SPECS = [
     /// Absent, or a zero struct, means "not registered" -- no row, rather than a
     /// keeper with every field zero that reads as real.
     exists: ({ p }) => registered(p, 'vkAddress', 0),
-    map: ({ address, p, registryRep, stats, capacity, serviceEnd, endpoint, available, locked,
+    map: ({ address, p, eligibility, judgedUntil, registryRep, stats, capacity, serviceEnd, endpoint, available, locked,
       admission, admissionOpen, closureReason, accounting, epoch, checkpoint }) => {
       // "Could not read" and "read, and it is closed" are different answers. A
       // screen showing the first as the second reports a keeper refusing work
@@ -100,10 +104,9 @@ export const ENTITY_SPECS = [
         stake: p.stake,
         availableStake: big(available),
         lockedStake: big(locked),
-        active: Boolean(p.active),
+        ...vkParticipation(p, eligibility, judgedUntil),
         registeredAt: big(p.registeredAt),
         lastHeartbeat: big(p.lastHeartbeat),
-        suspendedUntil: big(p.suspendedUntil),
         maxServiceDays: num(p.maxServiceDays),
         reputation: num(stats?.reputationScore ?? stats?.[0] ?? registryRep),
         penaltyPoints: num(stats?.penaltyPoints ?? stats?.[1]),
