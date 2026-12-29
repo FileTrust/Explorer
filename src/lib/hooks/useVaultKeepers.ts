@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { publicClient } from '@/lib/client';
 import { CONTRACTS } from '@/lib/addresses';
 import { VaultKeeperRegistryABI } from '@/lib/abis/VaultKeeperRegistry';
+import { StorageReceiptDisputeABI } from '@/lib/abis/StorageReceiptDispute';
+import { vkParticipation } from '@/lib/vkParticipation.mjs';
 import { ReputationManagerABI } from '@/lib/abis/ReputationManager';
 import { StakingManagerABI } from '@/lib/abis/StakingManager';
 import { useAutoRefreshInterval } from '@/lib/refresh';
@@ -47,6 +49,22 @@ export interface VKProfile {
   admissionClosureReason: number;
 }
 
+// The indexer reads the same three values at one height. Do not mix a
+// pre-judgment profile and a later decision, or use a profile on its own.
+async function readProfile(address: `0x${string}`, blockNumber: bigint) {
+  const registry = { address: CONTRACTS.VaultKeeperRegistry, abi: VaultKeeperRegistryABI,
+    args: [address], blockNumber } as const;
+  const [profile, eligibility, judgedUntil] = await Promise.all([
+    publicClient.readContract({ ...registry, functionName: 'getVaultKeeper' }),
+    publicClient.readContract({ ...registry, functionName: 'isEligibleVaultKeeper' }),
+    publicClient.readContract({
+      address: CONTRACTS.StorageReceiptDispute, abi: StorageReceiptDisputeABI,
+      functionName: 'suspendedUntil', args: [address], blockNumber,
+    }),
+  ]);
+  return { ...profile, ...vkParticipation(profile, eligibility, judgedUntil) };
+}
+
 /// `enabled: false` lets a screen that has the store's answer skip the list.
 export function useVaultKeepers({ enabled = true }: { enabled?: boolean } = {}) {
   const refetchInterval = useAutoRefreshInterval();
@@ -57,11 +75,8 @@ export function useVaultKeepers({ enabled = true }: { enabled?: boolean } = {}) 
     queryFn: async (): Promise<VKProfile[]> => {
       // Rows first, if the indexer has projected them.
       //
-      // What follows reads ten fields per keeper straight from the contracts,
-      // which is correct and does not scale: ten keepers cost 118 requests, and
-      // the cost follows the number of keepers however well it is batched, on
-      // every page load, for every reader. Projected rows make it one query for
-      // a page, the same whether there are ten keepers or ten thousand.
+      // Direct reads grow with the number of keepers. Projected rows make it
+      // one query per page, independent of the total number of keepers.
       //
       // The chain path stays as the fallback, so an Explorer with no store, or
       // one whose projection has not run yet, still works exactly as before.
@@ -70,7 +85,9 @@ export function useVaultKeepers({ enabled = true }: { enabled?: boolean } = {}) 
       // convention the event arguments use, so the same revival serves both.
       if (projected) return projected.map(row => reviveArgs(row) as unknown as VKProfile);
 
+      const blockNumber = await publicClient.getBlockNumber();
       const addresses = await publicClient.readContract({
+        blockNumber,
         address: CONTRACTS.VaultKeeperRegistry,
         abi: VaultKeeperRegistryABI,
         functionName: 'getAllVaultKeepers',
@@ -89,14 +106,7 @@ export function useVaultKeepers({ enabled = true }: { enabled?: boolean } = {}) 
         admissionOpenFlags,
         admissionClosureReasons,
       ] = await Promise.all([
-        Promise.all(addresses.map(addr =>
-          publicClient.readContract({
-            address: CONTRACTS.VaultKeeperRegistry,
-            abi: VaultKeeperRegistryABI,
-            functionName: 'getVaultKeeper',
-            args: [addr],
-          }).catch(() => null)
-        )),
+        Promise.all(addresses.map(addr => readProfile(addr, blockNumber).catch(() => null))),
         Promise.all(addresses.map(addr =>
           publicClient.readContract({
             address: CONTRACTS.VaultKeeperRegistry,
@@ -158,6 +168,7 @@ export function useVaultKeepers({ enabled = true }: { enabled?: boolean } = {}) 
             address: CONTRACTS.VaultKeeperRegistry,
             abi: VaultKeeperRegistryABI,
             functionName: 'getAdmissionStatus',
+            blockNumber,
             args: [addr],
           }).catch(() => null)
         )),
@@ -166,6 +177,7 @@ export function useVaultKeepers({ enabled = true }: { enabled?: boolean } = {}) 
             address: CONTRACTS.VaultKeeperRegistry,
             abi: VaultKeeperRegistryABI,
             functionName: 'isAdmissionOpen',
+            blockNumber,
             args: [addr],
           }).catch(() => null)
         )),
@@ -174,6 +186,7 @@ export function useVaultKeepers({ enabled = true }: { enabled?: boolean } = {}) 
             address: CONTRACTS.VaultKeeperRegistry,
             abi: VaultKeeperRegistryABI,
             functionName: 'admissionClosureReason',
+            blockNumber,
             args: [addr],
           }).catch(() => null)
         )),
@@ -243,13 +256,9 @@ export function useVaultKeeperDetail(address: `0x${string}`) {
   return useQuery({
     queryKey: ['vault-keeper', address],
     queryFn: async () => {
+      const blockNumber = await publicClient.getBlockNumber();
       const [profile, stats, registeredEvents, heartbeatEvents, suspendedEvents, statusEvents] = await Promise.all([
-        publicClient.readContract({
-          address: CONTRACTS.VaultKeeperRegistry,
-          abi: VaultKeeperRegistryABI,
-          functionName: 'getVaultKeeper',
-          args: [address],
-        }).catch(() => null),
+        readProfile(address, blockNumber).catch(() => null),
         publicClient.readContract({
           address: CONTRACTS.ReputationManager,
           abi: ReputationManagerABI,
